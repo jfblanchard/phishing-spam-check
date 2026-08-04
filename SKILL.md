@@ -1,0 +1,173 @@
+---
+name: phishing-spam-check
+description: Check a suspicious email for phishing before trashing.
+---
+
+# Phishing & Spam Check
+
+A lightweight email inspection skill that checks a single message via Himalaya for common phishing/spam signals. Works entirely from the IMAP headers and message body — no external APIs required.
+
+## Usage
+
+```bash
+himalaya message read <ID>         # Full headers + body
+himalaya message read <ID> --html  # HTML-only body for link inspection
+```
+
+## Checks Performed
+
+### 1. From-Name / Envelope Mismatch
+The most obvious phishing signal — the display name doesn't match the sending domain.
+
+**Example (real):**
+```
+From: AceHardware <cherry@ulahair.com>
+```
+→ Display name "Ace Hardware" has nothing to do with domain "ulahair.com"
+
+**What to check:** Extract the display-name portion before `<` and the domain after `@`. If the display name implies a well-known company (Ace Hardware, Apple, Amazon, PayPal, Citi, etc.) but the domain is unrelated or sketchy (free email, weird TLD, gibberish), flag it.
+
+**Avoid false positives:** Legitimate emails from big companies often use subdomains or ESPs — check if the brand name *appears within* the domain. For example, `ealerts.bankofamerica.com` and `info4.citi.com` are legitimate even though the sender is "Bank of America" / "Citi". Similarly, utilities like Trico often send through ESPs like SmartHub (`smarthub.coop`).
+
+**Common abbreviations to know:**
+- "Southwest Gas Company" → `swgas.com` (not `southwestgas.com`)
+
+**Common ESP arrangements (display name ≠ domain, but legitimate):**
+- Trico Electric Cooperative → `smarthub.coop`
+- DigitalOcean → `info.digitalocean.com`, `notify.digitalocean.com`
+- Railway → `notify.railway.app`
+
+### 2. SPF / DKIM / DMARC Authentication Results
+Check the `Authentication-Results` header:
+
+```
+Authentication-Results: mail.protonmail.ch; dmarc=fail (p=none dis=none) header.from=ulahair.com
+Authentication-Results: mail.protonmail.ch; spf=fail smtp.mailfrom=zLy.onmicrosoft.com
+Authentication-Results: mail.protonmail.ch; dkim=none
+```
+
+Any of these = strong phishing indicator:
+- `spf=fail` — sender IP not authorized
+- `dkim=fail` or `dkim=none` — message not signed by sending domain
+- `dmarc=fail` — domain's DMARC policy rejected alignment
+
+**Weighting:** A single auth failure alone is suspicious but not definitive — legitimate senders sometimes misconfigure one of these. **Two or more failures** (e.g., SPF=fail + DKIM=none) combined with other flags is a strong phish signal.
+
+### 3. Suspicious Reply-To / Return-Path Mismatch
+Reply-To pointing to a different domain than the From:
+
+```
+Reply-To: service@valleyvet.com
+From: AceHardware <cherry@ulahair.com>
+```
+Or Return-Path pointing to a random domain:
+```
+Return-Path: kloqpfnejlg@zLy.onmicrosoft.com
+```
+
+**Avoid false positives:** Many legitimate senders use different Reply-To domains for tracking/ESP purposes (e.g., Slack uses `slack-mail.com` while From is `slack.com`). Only flag as suspicious when both domains' *registered domain* (e.g., `digitalocean.com` vs `notify.railway.app`) completely differs — subdomain/subdomain variants are normal.
+- Slack: `slack-mail.com` or `mail.slack.com` ↔ `slack.com` (legitimate)
+- Trico/SmartHub: `trico.coop` ↔ `smarthub.coop` (legitimate)
+- Bounce subdomains containing the From domain (e.g., `bounce.ealerts.bankofamerica.com` for `bankofamerica.com`) — legitimate
+
+### 4. URL Obfuscation & Redirects
+Check for:
+- **URL shorteners** in the body: `did.li`, `bit.ly`, `tinyurl.com`, `t.co`, etc.
+- **Tracking redirect chains**: `mail.valleyvet.com/q/...` being used as click tracker
+- **Domain mismatch** between link text and actual href
+
+Extract all `href="..."` values from the HTML body and check each one.
+
+### 5. Urgency / Enticement Language
+Keywords that trigger spam/phishing flags:
+
+| Category | Examples |
+|---|---|
+| **Urgency** | "Act now", "limited time", "expires soon", "last chance" |
+| **Offers** | "100% Off", "FREE", "Get $20 Off", "exclusive deal" |
+| **Actions** | "Activate", "Verify now", "Confirm your account", "Reset password" |
+| **Generic** | "Dear customer", "valued member", "loyalty program" |
+
+### 6. Spam Score
+Check the `X-Pm-Spamscore` header:
+```
+X-Pm-Spamscore: 101
+```
+Proton assigns scores — anything above ~50 is suspicious. Combined with auth failures it's almost certainly spam/phishing.
+
+### 7. List-Unsubscribe Pattern
+Phishing emails often include a `List-Unsubscribe` header pointing to a weird domain:
+```
+List-Unsubscribe: mailto:2V7RRMAJ8AJPM3ORTG8MC8MVGCIM8C4AT893J7T3IR8G@bounce.valleyvet.com
+```
+Legitimate bulk mail from real companies typically have proper unsubscribe. Gibberish local-parts are suspicious.
+
+### 8. "Re:" Reply-to-Nothing
+A phishing tactic where the sender sends the message as a `Re:` (reply) to a thread that never existed. It looks like it's part of an ongoing conversation (usually a transaction), tricking the recipient into thinking it's legitimate.
+
+```
+Subject: Re: Thanks for Shopping—Your Purchase Is Awaiting Final Confirmation
+From: Jennife Rbailey <laurenmorris750@icloud.com>
+```
+
+**How to spot it:**
+- Subject starts with `Re:`
+- From is a *personal email domain* (hotmail, icloud, gmail, outlook, yahoo, etc.)
+- Generic transaction/shopping phrasing: "thanks for shopping", "your purchase", "final confirmation", "order", "invoice", "payment", "receipt", "transaction"
+
+Legitimate replies come from the sender of the *original* thread (typically a company domain), not a random personal address.
+
+### 9. Unicode Homoglyph / Character-Spoofing
+Attackers replace Latin letters with visually-identical Cyrillic (or other Unicode) letters to evade content filters and trick readers. Common lookalikes: `а` (U+0430) vs `a`, `е` (U+0435) vs `e`, `о` (U+043E) vs `o`, `с` (U+0441) vs `c`, `р` (U+0440) vs `p`.
+
+```
+Subject: Transaction WLYUGZQ - Нere is the finalized buy requеst  ← "Н" and "е" are Cyrillic
+Subject: Alеrt regarding yоur successful verificatiоn alert      ← "е", "о", "е" are Cyrillic
+```
+Look for characters in Cyrillic Unicode blocks combining with Latin text in the subject or body. This is a strong, deliberate-obfuscation phish signal.
+
+## Quick Check Command
+
+```bash
+# Show headers relevant to phishing in one shot
+himalaya message read <ID> 2>/dev/null | grep -E -i "^(From:|Reply-To:|Return-Path:|Authentication-Results:|X-Pm-Spamscore:|Subject:|List-Unsubscribe)"
+```
+
+## Response Format
+
+When asked to check an email, report concisely:
+
+```
+**Phishing Check — Email ##**  
+**Grade:** ⚠️ PHISH / ⚠️ Suspicious / ✅ Clean  
+**Red flags:**  
+- From-name mismatch: "AceHardware" ≠ domaine.com  
+- SPF: fail | DKIM: none | DMARC: fail  
+- Suspicious reply-to domain  
+- Shortened URLs detected  
+- Spam score: 101  
+**Recommendation:** Trash immediately / Review before acting / Leave in Inbox
+
+## Grading Criteria
+
+| Grade | Conditions | Action |
+|---|---|---|
+| ⚠️ **PHISH** | 2+ strong indicators (e.g., SPF fail + DKIM fail + From-name mismatch) | Move to Trash immediately |
+| ⚠️ **Suspicious** | 1 weak indicator only (e.g., Reply-To mismatch alone, single auth failure, score 10-50) | Review before acting |
+| ✅ **Clean** | No flags, or only legitimate ESP/subdomain arrangements | No action needed |
+
+**Strong indicators:** From-name mismatch, SPF: fail, DKIM: none/fail (with auth-results header present), DMARC: fail, high spam score (>50), Suspicious "Re:" reply-to-nothing (personal domain + shopping subject), Unicode homoglyphs
+
+**Weak indicators (only flag when combined):** Reply-To on completely different registered domain, URL shorteners, elevated spam score (10-50), enticement language, unrelated Return-Path domain
+
+## Automated Testing
+
+The skill includes a test suite at `scripts/test_phishing_detector.py` that validates against known-good and known-phish emails. Run it after modifying the rules:
+
+```bash
+python3 ~/.hermes/skills/phishing-spam-check/scripts/test_phishing_detector.py
+```
+
+## Sharing
+
+This skill works standalone — any Hermes user can load it and run the checks. The analysis is manual (you read the email and flag issues via the rules above). For fully automated scanning, combine with a cron job that runs on new Inbox messages.
