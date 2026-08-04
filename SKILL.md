@@ -86,11 +86,12 @@ Keywords that trigger spam/phishing flags:
 | **Generic** | "Dear customer", "valued member", "loyalty program" |
 
 ### 6. Spam Score
-Check the provider-specific spam score header:
-```
-X-Pm-Spamscore: 101
-```
-Above ~50 is suspicious. Combined with auth failures it's almost certainly spam/phishing.
+Check the provider-specific spam score header (exact header name varies):
+- **ProtonMail:** `X-Pm-Spamscore: 101`
+- **Gmail:** `X-Gm-Spam: 1`
+- **Generic:** `X-Spam-Score`, `X-Spam-Flag`, `X-Spam-Status`
+
+Above ~50 (or any positive spam flag) is suspicious. Combined with auth failures it's almost certainly spam/phishing.
 
 ### 7. List-Unsubscribe Pattern
 Phishing emails often include a `List-Unsubscribe` header pointing to a weird domain:
@@ -127,7 +128,7 @@ Look for characters in Cyrillic Unicode blocks combining with Latin text in the 
 
 ```bash
 # Show headers relevant to phishing in one shot
-himalaya message read <ID> 2>/dev/null | grep -E -i "^(From:|Reply-To:|Return-Path:|Authentication-Results:|X-Pm-Spamscore:|Subject:|List-Unsubscribe)"
+himalaya message read <ID> 2>/dev/null | grep -E -i "^(From:|Reply-To:|Return-Path:|Authentication-Results:|Subject:|List-Unsubscribe|X-.*[Ss]pam)"
 ```
 
 ## Response Format
