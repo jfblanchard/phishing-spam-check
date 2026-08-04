@@ -19,7 +19,7 @@ himalaya message read <ID> --html  # HTML-only body for link inspection
 ### 1. From-Name / Envelope Mismatch
 The most obvious phishing signal — the display name doesn't match the sending domain.
 
-**Example (real):**
+**Example (real phish):**
 ```
 From: AceHardware <cherry@ulahair.com>
 ```
@@ -27,15 +27,12 @@ From: AceHardware <cherry@ulahair.com>
 
 **What to check:** Extract the display-name portion before `<` and the domain after `@`. If the display name implies a well-known company (Ace Hardware, Apple, Amazon, PayPal, Citi, etc.) but the domain is unrelated or sketchy (free email, weird TLD, gibberish), flag it.
 
-**Avoid false positives:** Legitimate emails from big companies often use subdomains or ESPs — check if the brand name *appears within* the domain. For example, `ealerts.bankofamerica.com` and `info4.citi.com` are legitimate even though the sender is "Bank of America" / "Citi". Similarly, utilities like Trico often send through ESPs like SmartHub (`smarthub.coop`).
-
-**Common abbreviations to know:**
-- "Southwest Gas Company" → `swgas.com` (not `southwestgas.com`)
+**Avoid false positives:** Legitimate emails from big companies often use subdomains or ESPs — check if the brand name *appears within* the domain. For example, `ealerts.bankofamerica.com` and `info4.citi.com` are legitimate even though the sender is "Bank of America" / "Citi". Similarly, utilities often send through ESPs like SmartHub.
 
 **Common ESP arrangements (display name ≠ domain, but legitimate):**
-- Trico Electric Cooperative → `smarthub.coop`
-- DigitalOcean → `info.digitalocean.com`, `notify.digitalocean.com`
-- Railway → `notify.railway.app`
+- DigitalOcean / other SaaS → `info.<company>.com`, `notify.<company>.com`
+- Railway / other platforms → `notify.<company>.app`
+- Utility cooperatives → `smarthub.coop` via SmartHub ESP
 
 ### 2. SPF / DKIM / DMARC Authentication Results
 Check the `Authentication-Results` header:
@@ -65,15 +62,15 @@ Or Return-Path pointing to a random domain:
 Return-Path: kloqpfnejlg@zLy.onmicrosoft.com
 ```
 
-**Avoid false positives:** Many legitimate senders use different Reply-To domains for tracking/ESP purposes (e.g., Slack uses `slack-mail.com` while From is `slack.com`). Only flag as suspicious when both domains' *registered domain* (e.g., `digitalocean.com` vs `notify.railway.app`) completely differs — subdomain/subdomain variants are normal.
+**Avoid false positives:** Many legitimate senders use different Reply-To domains for tracking/ESP purposes (e.g., Slack uses `slack-mail.com` while From is `slack.com`). Only flag as suspicious when both domains' *registered domain* completely differs — subdomain/subdomain variants are normal.
 - Slack: `slack-mail.com` or `mail.slack.com` ↔ `slack.com` (legitimate)
-- Trico/SmartHub: `trico.coop` ↔ `smarthub.coop` (legitimate)
+- SmartHub ESP: `smarthub.coop` ↔ utility's coop domain (legitimate)
 - Bounce subdomains containing the From domain (e.g., `bounce.ealerts.bankofamerica.com` for `bankofamerica.com`) — legitimate
 
 ### 4. URL Obfuscation & Redirects
 Check for:
 - **URL shorteners** in the body: `did.li`, `bit.ly`, `tinyurl.com`, `t.co`, etc.
-- **Tracking redirect chains**: `mail.valleyvet.com/q/...` being used as click tracker
+- **Tracking redirect chains**: mail-provider tracking links used as click tracker
 - **Domain mismatch** between link text and actual href
 
 Extract all `href="..."` values from the HTML body and check each one.
@@ -89,11 +86,11 @@ Keywords that trigger spam/phishing flags:
 | **Generic** | "Dear customer", "valued member", "loyalty program" |
 
 ### 6. Spam Score
-Check the `X-Pm-Spamscore` header:
+Check the provider-specific spam score header:
 ```
 X-Pm-Spamscore: 101
 ```
-Proton assigns scores — anything above ~50 is suspicious. Combined with auth failures it's almost certainly spam/phishing.
+Above ~50 is suspicious. Combined with auth failures it's almost certainly spam/phishing.
 
 ### 7. List-Unsubscribe Pattern
 Phishing emails often include a `List-Unsubscribe` header pointing to a weird domain:
@@ -147,6 +144,7 @@ When asked to check an email, report concisely:
 - Shortened URLs detected  
 - Spam score: 101  
 **Recommendation:** Trash immediately / Review before acting / Leave in Inbox
+```
 
 ## Grading Criteria
 
@@ -162,11 +160,7 @@ When asked to check an email, report concisely:
 
 ## Automated Testing
 
-The skill includes a test suite at `scripts/test_phishing_detector.py` that validates against known-good and known-phish emails. Run it after modifying the rules:
-
-```bash
-python3 ~/.hermes/skills/phishing-spam-check/scripts/test_phishing_detector.py
-```
+The skill includes a test suite at `scripts/test_phishing_detector.py` that validates against known-good and known-phish emails. Run it after modifying the rules.
 
 ## Sharing
 
