@@ -26,6 +26,14 @@ The `scripts/test_phishing_detector.py` script contains both the detection funct
 | **Suspicious** | 1 weak indicator — review before acting |
 | **Clean** | No flags — leave in inbox |
 
+## Installation
+
+```bash
+hermes skills install jfblanchard/phishing-spam-check
+```
+
+**Prerequisites:** The skill reads emails via [Himalaya](https://github.com/soywod/himalaya) CLI. You'll need Himalaya configured with IMAP access to your email account.
+
 ## Usage in Hermes
 
 ```
