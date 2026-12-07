@@ -58,6 +58,13 @@ def check_email_headers(eid, mailbox="Inbox"):
     body_start = text.find("\n\n")
     data["body_snippet"] = text[body_start : body_start + 2000] if body_start > 0 else ""
 
+    # Attachment presence (multipart/mixed, or provider flag)
+    data["has_attachment"] = bool(
+        re.search(r"^Content-Type: multipart/mixed", text, re.MULTILINE)
+        or re.search(r"^X-Ms-Has-Attach:\s*yes", text, re.MULTILINE | re.IGNORECASE)
+        or re.search(r"^Content-Disposition:\s*attachment", text, re.MULTILINE | re.IGNORECASE)
+    )
+
     return data
 
 
@@ -186,6 +193,10 @@ KNOWN_LEGIT_SHORTENERS = ["t.co", "ow.ly"]  # Twitter, Hootsuite
 
 def is_legitimate_reply_pair(from_domain, reply_domain):
     """Check if the From/Reply-To domain pair is a known legitimate combination."""
+    # Apple TestFlight / App Store relay: replies are routed to the app developer,
+    # who uses their own address (often a personal mailbox). Not phishing.
+    if from_domain and (from_domain.endswith("email.apple.com") or from_domain.endswith("apple.com")):
+        return True
     for fd, rd in LEGITIMATE_REPLY_PAIRS:
         if fd == "*" and rd in reply_domain:
             return True
@@ -342,11 +353,71 @@ def analyze_phishing(headers):
             continue
         break
 
+    personal_domains = ["hotmail.com", "outlook.com", "live.com", "msn.com", "icloud.com",
+                        "gmail.com", "yahoo.com", "aol.com", "mail.com", "gmx.com",
+                        "protonmail.com", "proton.me", "yandex.com", "zoho.com"]
+    on_personal = any(domain.lower().endswith(pd) for pd in personal_domains)
+
+    # 10. Brand named in the CONTENT but sent from an unrelated domain
+    # (the classic tell: body says "Amazon order confirmation", sender is a random hotmail)
+    content_brands = [
+        "amazon", "apple", "paypal", "netflix", "docusign", "dropbox", "adobe",
+        "microsoft", "office 365", "onedrive", "sharepoint", "google drive",
+        "chase", "citi", "bank of america", "wells fargo", "capital one",
+        "fedex", "ups", "usps", "dhl", "irs", "social security",
+        "geek squad", "costco", "walmart", "venmo", "zelle", "coinbase",
+    ]
+    # Strip HTML so marketing boilerplate deep in the template doesn't count as
+    # "named in content" — only the visible top of the message does.
+    plain_body = re.sub(r"<[^>]+>", " ", body[:4000])
+    plain_body = re.sub(r"\s+", " ", plain_body).strip()
+    content_text = (headers.get("subject", "") + " " + plain_body[:600]).lower()
+    subject_l = headers.get("subject", "").lower()
+    txn_words = ["order", "invoice", "receipt", "payment", "account", "password",
+                 "verify", "verification", "confirm", "confirmation", "subscription",
+                 "statement", "purchase", "shipping", "delivery", "billing", "refund",
+                 "authorized", "suspended", "locked", "unusual activity"]
+    named_brands = [b for b in content_brands if re.search(r"\b" + re.escape(b) + r"\b", content_text)]
+    brands_in_subject = [b for b in content_brands if re.search(r"\b" + re.escape(b) + r"\b", subject_l)]
+    if named_brands and domain:
+        domain_clean = re.sub(r"[^a-z0-9]", "", domain.lower())
+        unrelated = [b for b in named_brands
+                     if re.sub(r"[^a-z0-9]", "", b) not in domain_clean]
+        unrelated_subject = [b for b in brands_in_subject
+                             if re.sub(r"[^a-z0-9]", "", b) not in domain_clean]
+        # Strong when the brand is in the SUBJECT, or when a body-only brand mention
+        # arrives with transactional/account language (order, invoice, verify, ...).
+        # A newsletter merely mentioning "Apple Pay" is not an impersonation.
+        if unrelated_subject or (unrelated and on_personal):
+            shown = unrelated_subject or unrelated
+            flags.append(
+                f"Brand named in content ({', '.join(shown[:3])}) but sender domain is {domain}"
+            )
+            strong_flags.append(True)
+
+    # 11. Cold contact from a personal mailbox using a document/account lure
+    lure_words = ["personal space", "profile is now authorized", "is now authorized",
+                  "shared a file", "shared a document", "document is ready", "file is ready",
+                  "sign in to view", "verify your", "confirm your account", "action required",
+                  "review the attached", "see attached", "purchase order", "order confirmation",
+                  "invoice attached", "payment receipt attached"]
+    lure_hits = [w for w in lure_words if w in content_text]
+    if on_personal and lure_hits:
+        flags.append(
+            f"Personal-domain sender ({domain}) with document/account lure "
+            f"('{lure_hits[0]}')" + (" + attachment" if headers.get("has_attachment") else "")
+        )
+        strong_flags.append(True)
+
+    # If we could not read the message at all, never grade it Clean
+    if not headers.get("from"):
+        return "⚠️ Unknown", ["No headers could be read for this message"]
+
     # Grade
     strong_count = sum(1 for f in strong_flags)
     total_flags = len(flags)
 
-    if strong_count >= 2 or (strong_count >= 1 and total_flags >= 3):
+    if strong_count >= 1 or total_flags >= 3:
         grade = "⚠️ PHISH"
     elif total_flags >= 1:
         grade = "⚠️ Suspicious"

@@ -124,6 +124,48 @@ Subject: Alеrt regarding yоur successful verificatiоn alert      ← "е", "�
 ```
 Look for characters in Cyrillic Unicode blocks combining with Latin text in the subject or body. This is a strong, deliberate-obfuscation phish signal.
 
+### 10. Brand Named in the Content vs. the Sender Domain
+**The single most obvious phish tell, and the one most filters miss.** The message *names* a brand
+(Amazon, PayPal, Apple, Citi, DocuSign, FedEx, the IRS…) while the envelope sender is some unrelated
+mailbox.
+
+```
+Subject: User note for your personal space file — profile is now authorized
+From:    "Sarah Perez" <rhysr4370@hotmail.com>
+Body:    Amazon order confirmation. Please review the attached document.
+```
+
+Nothing in the authentication headers fails here — hotmail.com really did send it. The tell is the
+*content/sender mismatch*: Amazon does not send from a personal hotmail address.
+
+**Scoring:**
+- Brand appearing in the **subject** and absent from the sender's domain → strong indicator.
+- Brand appearing only in the **body** → strong only when the sender is a personal-domain mailbox
+  (gmail/hotmail/icloud/outlook/yahoo/…). Legitimate corporate mail mentions "Apple Pay" and
+  "Microsoft 365" constantly in footers; do not flag those. Strip HTML before matching so template
+  boilerplate deep in the message isn't treated as content.
+
+### 11. Cold Contact from a Personal Mailbox with a Document/Account Lure
+First contact from a free mailbox, framing itself as a document, file, profile or account action:
+
+```
+From:    "Sarah Perez" <rhysr4370@hotmail.com>     (never corresponded before)
+Subject: User note for your personal space file — profile is now authorized
+Attachment: 625 KB, high priority flag
+```
+
+Lure phrases worth flagging: "personal space", "profile is now authorized", "shared a file/document",
+"document is ready", "sign in to view", "verify your", "confirm your account", "action required",
+"see attached", "purchase order", "order confirmation".
+
+Personal-domain sender **+** lure phrase is a strong indicator; add an attachment or a high-priority
+flag and it is essentially certain.
+
+### Failure Mode: Unreadable Message Is Not a Clean Message
+If no headers can be fetched (the Proton Bridge will not return a body for some messages, especially
+after a move), the grade must be **⚠️ Unknown**, never ✅ Clean. A silent pass on an unreadable message
+is worse than a false alarm.
+
 ## Quick Check Command
 
 ```bash
