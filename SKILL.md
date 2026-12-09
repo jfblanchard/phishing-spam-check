@@ -7,15 +7,19 @@ description: Grade a suspicious email as PHISH, Suspicious, or Clean across 11 s
 
 A lightweight email inspection skill that grades a single message as PHISH, Suspicious, or Clean across 11 signals. Works entirely from the message headers and body, no external APIs required.
 
-## Quick start: paste any email (no setup)
+## Quick start: give the skill any email (no setup)
 
-Copy the suspicious email's source and paste it into the chat. Gmail, Proton, and Outlook offer "Show original" / "View source"; any client that can show full headers works.
+The skill reads the message's headers and body. Any of these works:
+
+1. **Paste the email source (best).** Gmail, Proton, and Outlook offer "Show original" / "View source"; any client that can show full headers works. This includes the authentication headers (SPF/DKIM/DMARC) and Return-Path that several checks need.
+2. **Give a file path.** Save the email as an .eml file and point the agent at it; it can read the file directly, with the same full headers as pasting.
+3. **Paste the visible message.** From, Subject, and body alone still catch the content-based signals (brand impersonation, homoglyphs, lures, urgency). Checks needing hidden headers are skipped, and the grade reflects only what was visible.
 
 ```
 [Paste the email source here]
 ```
 
-Then apply the checks below. The agent reads the headers and body and grades the message. This mode needs no tools, no installation, and works with any email provider.
+The agent reads what it was given and grades the message, noting any checks it couldn't run. No tools, no installation, works with any email provider and any agent. Agents with an email connector (Gmail, Outlook) can fetch the message themselves and hand it to the skill.
 
 ## Optional: read via Himalaya (IMAP)
 
