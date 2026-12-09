@@ -23,10 +23,9 @@ import time
 import json
 import glob
 
-# Import the detector's analysis function
-sys.path.insert(0, os.path.expanduser('~/.hermes/skills/phishing-spam-check/scripts'))
-exec(open(os.path.expanduser(
-    '~/.hermes/skills/phishing-spam-check/scripts/test_phishing_detector.py')).read().split('def main')[0])
+# Import the detector's analysis function from the sibling module
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from test_phishing_detector import analyze_phishing
 
 
 def extract_headers_from_file(filepath):
@@ -98,7 +97,7 @@ def benchmark(corpus_path, quick=False):
     for cat in categories:
         dirpath = os.path.join(corpus_path, cat)
         if not os.path.isdir(dirpath):
-            print(f"  [SKIP] {cat} — directory not found")
+            print(f"  [SKIP] {cat}: directory not found")
             continue
         
         files = [f for f in os.listdir(dirpath) if not f.startswith('.')]
@@ -229,8 +228,8 @@ def print_report(results):
     spam_detect_rate = spam_detected / spam_total * 100 if spam_total > 0 else 0
     ham_fp_rate = ham_fp / ham_total * 100 if ham_total > 0 else 0
     
-    print(f"\n{'SPAM':<20} {spam_total:>6}           {'—':>12} {'—':>7} {spam_detect_rate:>7.1f}%")
-    print(f"{'HAM (FP rate)':<20} {ham_total:>6}           {'—':>12} {'—':>7} {ham_fp_rate:>7.1f}%")
+    print(f"\n{'SPAM':<20} {spam_total:>6}           {'-':>12} {'-':>7} {spam_detect_rate:>7.1f}%")
+    print(f"{'HAM (FP rate)':<20} {ham_total:>6}           {'-':>12} {'-':>7} {ham_fp_rate:>7.1f}%")
     print()
     
     # Analysis
@@ -239,18 +238,18 @@ def print_report(results):
     print("=" * 70)
     
     if ham_fp_rate < 5:
-        print(f"✅ False positive rate: {ham_fp_rate:.1f}% — excellent")
+        print(f"✅ False positive rate: {ham_fp_rate:.1f}%: excellent")
     elif ham_fp_rate < 15:
-        print(f"⚠️ False positive rate: {ham_fp_rate:.1f}% — acceptable, could be tightened")
+        print(f"⚠️ False positive rate: {ham_fp_rate:.1f}%: acceptable, could be tightened")
     else:
-        print(f"❌ False positive rate: {ham_fp_rate:.1f}% — too high, needs fixing")
+        print(f"❌ False positive rate: {ham_fp_rate:.1f}%: too high, needs fixing")
     
     if spam_detect_rate > 90:
-        print(f"✅ Spam detection rate: {spam_detect_rate:.1f}% — excellent")
+        print(f"✅ Spam detection rate: {spam_detect_rate:.1f}%: excellent")
     elif spam_detect_rate > 75:
-        print(f"⚠️ Spam detection rate: {spam_detect_rate:.1f}% — good, could improve")
+        print(f"⚠️ Spam detection rate: {spam_detect_rate:.1f}%: good, could improve")
     else:
-        print(f"❌ Spam detection rate: {spam_detect_rate:.1f}% — needs improvement")
+        print(f"❌ Spam detection rate: {spam_detect_rate:.1f}%: needs improvement")
     
     # Show false positive details
     print("\n--- False Positive Details (ham flagged as PHISH/SUSPICIOUS) ---")

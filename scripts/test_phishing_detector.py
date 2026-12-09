@@ -15,16 +15,27 @@ Requires:
 
 import subprocess
 import json
+import os
 import re
+import shutil
 import sys
+
+
+def himalaya_cmd(args):
+    """Run a himalaya command, resolving the binary from HIMALAYA_BIN or PATH."""
+    bin_path = os.environ.get("HIMALAYA_BIN") or shutil.which("himalaya")
+    if not bin_path:
+        raise FileNotFoundError(
+            "himalaya not found on PATH. Install it and put it on PATH, "
+            "or set HIMALAYA_BIN to the full binary path."
+        )
+    return subprocess.run([bin_path] + args, capture_output=True, text=True, timeout=10)
 
 
 def check_email_headers(eid, mailbox="Inbox"):
     """Extract phishing-relevant headers from an email via Himalaya."""
-    r = subprocess.run(
-        ["/home/jon/.local/bin/himalaya", "message", "read", str(eid),
-         "--mailbox", mailbox],
-        capture_output=True, text=True, timeout=10
+    r = himalaya_cmd(
+        ["message", "read", str(eid), "--mailbox", mailbox]
     )
     text = r.stdout
 
@@ -76,6 +87,10 @@ def extract_name_and_domain(from_str):
         email = m.group(2).strip()
         domain = email.split("@")[-1] if "@" in email else ""
         return display_name, email, domain
+    # Bare address with no display name, e.g. "Trico@smarthub.coop"
+    if re.match(r"^[^@\s]+@[^@\s]+$", from_str.strip()):
+        email = from_str.strip()
+        return "", email, email.split("@")[-1]
     return from_str.strip(), "", ""
 
 
@@ -126,7 +141,7 @@ def check_from_name_mismatch(display_name, domain, flags, strong_flags):
         if sender_name in display_name.lower():
             if esp_domain in domain.lower():
                 return True  # Legitimate ESP arrangement
-            # Don't flag — legitimate ESP senders don't always match
+            # Don't flag: legitimate ESP senders don't always match
 
     # Check general brand keywords
     # Use word-boundary matching to avoid hitting nicknames like "uncle_slacky" for "slack"
@@ -137,7 +152,7 @@ def check_from_name_mismatch(display_name, domain, flags, strong_flags):
         "trico", "github", "digitalocean",
     ]
     
-    # Single-word brands like "slack" need extra care — avoid substring matches
+    # Single-word brands like "slack" need extra care; avoid substring matches
     single_word_brands = {"citi", "apple", "amazon", "paypal", "chase", "wells",
                           "google", "microsoft", "netflix", "facebook", "amex",
                           "discover", "trico", "github", "slack", "digitalocean"}
@@ -162,7 +177,7 @@ def check_from_name_mismatch(display_name, domain, flags, strong_flags):
             strong_flags.append(True)
         return True
 
-    return True  # No brand detected — no flag possible
+    return True  # No brand detected; no flag possible
 
 
 # Known legitimate From-domain / Reply-To domain pairings
@@ -171,7 +186,7 @@ LEGITIMATE_REPLY_PAIRS = [
     ("slack.com", "mail.slack.com"),
     ("smarthub.coop", "trico.coop"),
     ("smarthub.coop", "noreply@trico.coop"),  # Trico uses SmartHub
-    ("*", "yahoogroups.com"),  # YahooGroups is a mailing list relay — always legitimate Reply-To
+    ("*", "yahoogroups.com"),  # YahooGroups is a mailing list relay; always legitimate Reply-To
     ("*", "egroups.com"),  # YahooGroups predecessor
     ("*", "topica.com"),  # Topica mailing list manager
     ("*", "listman.net"),  # ListMan mailing list
@@ -211,9 +226,9 @@ def analyze_phishing(headers):
     """
     Run the phishing check rules from the skill.
     Returns (grade, [flags]) where grade is one of:
-        ✅ Clean  — no significant indicators
-        ⚠️ Suspicious — 1-2 minor indicators, worth a glance
-        ⚠️ PHISH — 3+ indicators or a strong single indicator
+        ✅ Clean: no significant indicators
+        ⚠️ Suspicious: 1-2 minor indicators, worth a glance
+        ⚠️ PHISH: 3+ indicators or a strong single indicator
     """
     flags = []
     strong_flags = []  # individually suspicious flags
@@ -242,7 +257,7 @@ def analyze_phishing(headers):
         auth_fails += 1
         strong_flags.append(True)
 
-    # 3. Reply-To mismatch (minor flag only — only if domains are completely unrelated)
+    # 3. Reply-To mismatch (minor flag only; only if domains are completely unrelated)
     if headers["reply_to"]:
         rt_match = re.match(r".*?<(.+?)>$", headers["reply_to"]) or re.match(
             r"^(.+@.+)$", headers["reply_to"]
@@ -252,7 +267,7 @@ def analyze_phishing(headers):
             if reply_domain and domain and reply_domain != domain:
                 # Known legitimate Reply-To: yahoogroups.com is a mailing list relay
                 if "yahoogroups" in reply_domain.lower() or "yahoogroups" in domain.lower():
-                    pass  # YahooGroups always uses its own Reply-To for routing — legitimate
+                    pass  # YahooGroups always uses its own Reply-To for routing; legitimate
                 # Check known legitimate From/Reply-To domain pairs
                 elif not is_legitimate_reply_pair(domain, reply_domain):
                     # Extract registered domain (last 2 parts) for comparison
@@ -266,7 +281,7 @@ def analyze_phishing(headers):
                         flags.append(
                             f"Reply-To domain differs: {reply_domain} ≠ {domain}"
                         )
-                        # This is a weak flag — never a strong indicator alone
+                        # This is a weak flag; never a strong indicator alone
 
     # 4. URL shorteners in body
     shorteners = ["did.li", "bit.ly", "tinyurl", "shorturl", "buff.ly"]
@@ -304,9 +319,16 @@ def analyze_phishing(headers):
     if found_urgency:
         flags.append(f"Enticement language: {', '.join(found_urgency)}")
 
-    # 7. Suspicious Return-Path — only flag if completely unrelated to From domain
+    # 7. Suspicious Return-Path: only flag if completely unrelated to From domain
     rp = headers.get("return_path", "")
     if rp and "bounce" in rp.lower():
+        # Known card processors that legitimately set Return-Path domains
+        # unrelated to the From domain (e.g., Fiserv for Target card emails)
+        known_processor_domains = [
+            "fiserv.com", "elavon.com", "worldpay.com", "tsys.com",
+            "cybersource.com", "firstdata.com", "globalpay.com",
+            "braintreepayments.com", "paymentech.net", "chasepaymentech.com",
+        ]
         rp_match = re.match(r".+@(.+)$", rp)
         if rp_match:
             rp_domain = rp_match.group(1)
@@ -314,7 +336,8 @@ def analyze_phishing(headers):
                 # Check if rp_domain is a subdomain of the From domain
                 # e.g., bounce.ealerts.bankofamerica.com ← bankofamerica.com ✓
                 if domain not in rp_domain:
-                    flags.append(f"Return-Path via different domain: {rp_domain}")
+                    if not any(pd in rp_domain for pd in known_processor_domains):
+                        flags.append(f"Return-Path via different domain: {rp_domain}")
 
     # 8. "Re:" reply-to-nothing (phish tactic: sends as reply to a non-existent thread)
     subj = headers.get("subject", "")
@@ -368,7 +391,7 @@ def analyze_phishing(headers):
         "geek squad", "costco", "walmart", "venmo", "zelle", "coinbase",
     ]
     # Strip HTML so marketing boilerplate deep in the template doesn't count as
-    # "named in content" — only the visible top of the message does.
+    # "named in content": only the visible top of the message does.
     plain_body = re.sub(r"<[^>]+>", " ", body[:4000])
     plain_body = re.sub(r"\s+", " ", plain_body).strip()
     content_text = (headers.get("subject", "") + " " + plain_body[:600]).lower()
@@ -441,7 +464,7 @@ def run_test(name, mailbox, eid, expected_grade_prefix):
 
 def main():
     print("=" * 70)
-    print("PHISHING DETECTOR — TEST SUITE")
+    print("PHISHING DETECTOR: TEST SUITE")
     print("=" * 70)
 
     tests = []
@@ -458,10 +481,8 @@ def main():
 
     # Test 2: Check for any other high-spamscore emails in Trash
     try:
-        r = subprocess.run(
-            ["/home/jon/.local/bin/himalaya", "envelope", "list", "-m", "Trash",
-             "--page-size=100", "--page=1", "--json"],
-            capture_output=True, text=True, timeout=10
+        r = himalaya_cmd(
+            ["envelope", "list", "-m", "Trash", "--page-size=100", "--page=1", "--json"]
         )
         trash = json.loads(r.stdout.strip())
         trash_envs = trash.get("envelopes", [])
@@ -498,10 +519,8 @@ def main():
     ]
 
     for label, folder in negative_tests:
-        r = subprocess.run(
-            ["/home/jon/.local/bin/himalaya", "envelope", "list", "-m", folder,
-             "--page-size=1", "--page=1", "--json"],
-            capture_output=True, text=True, timeout=10
+        r = himalaya_cmd(
+            ["envelope", "list", "-m", folder, "--page-size=1", "--page=1", "--json"]
         )
         d = json.loads(r.stdout.strip())
         envs = d.get("envelopes", [])

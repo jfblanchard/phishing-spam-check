@@ -1,10 +1,10 @@
 # phishing-spam-check
 
-A Hermes skill that checks suspicious emails for phishing by inspecting IMAP headers and body.
+A skill that grades a suspicious email as PHISH, Suspicious, or Clean across 11 signals, from the message headers and body alone. No external APIs required.
 
 ## How it works
 
-The skill reads an email via `himalaya message read`, then checks for 9 signals:
+Paste any suspicious email's source (use "Show original" in Gmail, Proton, or Outlook) or, if Himalaya is configured with IMAP access, read it by ID. The skill checks 11 signals:
 
 - From-name / envelope mismatch
 - SPF / DKIM / DMARC authentication failures
@@ -15,16 +15,22 @@ The skill reads an email via `himalaya message read`, then checks for 9 signals:
 - Suspicious List-Unsubscribe header
 - "Re:" reply-to-nothing (personal sender + transaction subject)
 - Unicode homoglyph character spoofing
+- Brand named in content vs. sender domain
+- Cold contact from a personal mailbox with a document/account lure
 
 ## Detection logic
 
-The `scripts/test_phishing_detector.py` script contains both the detection functions and the test suite. It grades an email as:
+The `scripts/test_phishing_detector.py` script contains the detection functions and the test suite. It grades an email as:
 
 | Grade | Meaning |
 |---|---|
-| **PHISH** | 2+ strong indicators — trash immediately |
-| **Suspicious** | 1 weak indicator — review before acting |
-| **Clean** | No flags — leave in inbox |
+| **PHISH** | 2+ strong indicators: trash immediately |
+| **Suspicious** | 1 weak indicator: review before acting |
+| **Clean** | No flags: leave in inbox |
+
+## Quick start (no setup)
+
+Paste the email source into the chat and ask for a phishing check. No tools, no installation, works with any agent.
 
 ## Installation
 
@@ -32,7 +38,7 @@ The `scripts/test_phishing_detector.py` script contains both the detection funct
 hermes skills install jfblanchard/phishing-spam-check
 ```
 
-**Prerequisites:** The skill reads emails via [Himalaya](https://github.com/soywod/himalaya) CLI. You'll need Himalaya configured with IMAP access to your email account.
+**Optional prerequisite for the IMAP mode:** The skill can read emails via [Himalaya](https://github.com/soywod/himalaya) CLI with IMAP access to your email account. The paste mode needs nothing.
 
 ## Usage in Hermes
 
@@ -48,4 +54,8 @@ The agent reads the SKILL.md instructions and the detection script to analyze th
 python3 scripts/test_phishing_detector.py
 ```
 
-Validates against known-good and known-phish samples. Requires Himalaya configured with IMAP access.
+A development harness that validates the rules against known-good and known-phish emails in a configured Himalaya account. Folders or messages that don't exist are silently skipped, so it is a developer tool, not a standalone CI test.
+
+## License
+
+MIT

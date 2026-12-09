@@ -1,13 +1,25 @@
 ---
 name: phishing-spam-check
-description: Check a suspicious email for phishing before trashing.
+description: Grade a suspicious email as PHISH, Suspicious, or Clean across 11 signals: SPF/DKIM/DMARC auth results, from-name mismatches, lookalike domains, URL shorteners, homoglyphs, and bait patterns. Use when the user asks to check, vet, or analyze an email for phishing or spam before trashing it.
 ---
 
 # Phishing & Spam Check
 
-A lightweight email inspection skill that checks a single message via Himalaya for common phishing/spam signals. Works entirely from the IMAP headers and message body — no external APIs required.
+A lightweight email inspection skill that grades a single message as PHISH, Suspicious, or Clean across 11 signals. Works entirely from the message headers and body, no external APIs required.
 
-## Usage
+## Quick start: paste any email (no setup)
+
+Copy the suspicious email's source and paste it into the chat. Gmail, Proton, and Outlook offer "Show original" / "View source"; any client that can show full headers works.
+
+```
+[Paste the email source here]
+```
+
+Then apply the checks below. The agent reads the headers and body and grades the message. This mode needs no tools, no installation, and works with any email provider.
+
+## Optional: read via Himalaya (IMAP)
+
+If Himalaya is installed and configured with IMAP access, check an email by ID instead of pasting:
 
 ```bash
 himalaya message read <ID>         # Full headers + body
@@ -17,7 +29,7 @@ himalaya message read <ID> --html  # HTML-only body for link inspection
 ## Checks Performed
 
 ### 1. From-Name / Envelope Mismatch
-The most obvious phishing signal — the display name doesn't match the sending domain.
+The most obvious phishing signal: the display name doesn't match the sending domain.
 
 **Example (real phish):**
 ```
@@ -27,7 +39,7 @@ From: AceHardware <cherry@ulahair.com>
 
 **What to check:** Extract the display-name portion before `<` and the domain after `@`. If the display name implies a well-known company (Ace Hardware, Apple, Amazon, PayPal, Citi, etc.) but the domain is unrelated or sketchy (free email, weird TLD, gibberish), flag it.
 
-**Avoid false positives:** Legitimate emails from big companies often use subdomains or ESPs — check if the brand name *appears within* the domain. For example, `ealerts.bankofamerica.com` and `info4.citi.com` are legitimate even though the sender is "Bank of America" / "Citi". Similarly, utilities often send through ESPs like SmartHub.
+**Avoid false positives:** Legitimate emails from big companies often use subdomains or ESPs; check if the brand name *appears within* the domain. For example, `ealerts.bankofamerica.com` and `info4.citi.com` are legitimate even though the sender is "Bank of America" / "Citi". Similarly, utilities often send through ESPs like SmartHub.
 
 **Common ESP arrangements (display name ≠ domain, but legitimate):**
 - DigitalOcean / other SaaS → `info.<company>.com`, `notify.<company>.com`
@@ -44,11 +56,11 @@ Authentication-Results: mail.protonmail.ch; dkim=none
 ```
 
 Any of these = strong phishing indicator:
-- `spf=fail` — sender IP not authorized
-- `dkim=fail` or `dkim=none` — message not signed by sending domain
-- `dmarc=fail` — domain's DMARC policy rejected alignment
+- `spf=fail`: sender IP not authorized
+- `dkim=fail` or `dkim=none`: message not signed by sending domain
+- `dmarc=fail`: domain's DMARC policy rejected alignment
 
-**Weighting:** A single auth failure alone is suspicious but not definitive — legitimate senders sometimes misconfigure one of these. **Two or more failures** (e.g., SPF=fail + DKIM=none) combined with other flags is a strong phish signal.
+**Weighting:** A single auth failure alone is suspicious but not definitive; legitimate senders sometimes misconfigure one of these. **Two or more failures** (e.g., SPF=fail + DKIM=none) combined with other flags is a strong phish signal.
 
 ### 3. Suspicious Reply-To / Return-Path Mismatch
 Reply-To pointing to a different domain than the From:
@@ -62,10 +74,11 @@ Or Return-Path pointing to a random domain:
 Return-Path: kloqpfnejlg@zLy.onmicrosoft.com
 ```
 
-**Avoid false positives:** Many legitimate senders use different Reply-To domains for tracking/ESP purposes (e.g., Slack uses `slack-mail.com` while From is `slack.com`). Only flag as suspicious when both domains' *registered domain* completely differs — subdomain/subdomain variants are normal.
+**Avoid false positives:** Many legitimate senders use different Reply-To domains for tracking/ESP purposes (e.g., Slack uses `slack-mail.com` while From is `slack.com`). Only flag as suspicious when both domains' *registered domain* completely differs; subdomain/subdomain variants are normal.
 - Slack: `slack-mail.com` or `mail.slack.com` ↔ `slack.com` (legitimate)
 - SmartHub ESP: `smarthub.coop` ↔ utility's coop domain (legitimate)
-- Bounce subdomains containing the From domain (e.g., `bounce.ealerts.bankofamerica.com` for `bankofamerica.com`) — legitimate
+- Bounce subdomains containing the From domain (e.g., `bounce.ealerts.bankofamerica.com` for `bankofamerica.com`): legitimate
+- Card processors as Return-Path (e.g., `fiserv.com` for Target card emails): legitimate
 
 ### 4. URL Obfuscation & Redirects
 Check for:
@@ -135,7 +148,7 @@ From:    "Sarah Perez" <rhysr4370@hotmail.com>
 Body:    Amazon order confirmation. Please review the attached document.
 ```
 
-Nothing in the authentication headers fails here — hotmail.com really did send it. The tell is the
+Nothing in the authentication headers fails here; hotmail.com really did send it. The tell is the
 *content/sender mismatch*: Amazon does not send from a personal hotmail address.
 
 **Scoring:**
@@ -178,7 +191,7 @@ himalaya message read <ID> 2>/dev/null | grep -E -i "^(From:|Reply-To:|Return-Pa
 When asked to check an email, report concisely:
 
 ```
-**Phishing Check — Email ##**  
+**Phishing Check: Email ##**  
 **Grade:** ⚠️ PHISH / ⚠️ Suspicious / ✅ Clean  
 **Red flags:**  
 - From-name mismatch: "AceHardware" ≠ domaine.com  
@@ -203,8 +216,10 @@ When asked to check an email, report concisely:
 
 ## Automated Testing
 
-The skill includes a test suite at `scripts/test_phishing_detector.py` that validates against known-good and known-phish emails. Run it after modifying the rules.
+The skill includes a development test suite at `scripts/test_phishing_detector.py`. It runs against a configured Himalaya account (known-good and known-phish folders) and silently skips folders or messages that don't exist, so it is a developer harness for this skill's own rules, not a standalone CI test. Run it after modifying the rules.
 
 ## Sharing
 
-This skill works standalone — any Hermes user can load it and run the checks. The analysis is manual (you read the email and flag issues via the rules above). For fully automated scanning, combine with a cron job that runs on new Inbox messages.
+This skill works standalone with any agent, not just Hermes. The analysis is manual (you read the email and flag issues via the rules above). For fully automated scanning, combine with a cron job that runs on new Inbox messages.
+
+Distributed under the MIT license. Contributions welcome via GitHub: `jfblanchard/phishing-spam-check`.
