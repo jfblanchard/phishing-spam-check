@@ -206,11 +206,11 @@ When asked to check an email, report concisely:
 
 | Grade | Conditions | Action |
 |---|---|---|
-| ⚠️ **PHISH** | 2+ strong indicators (e.g., SPF fail + DKIM fail + From-name mismatch) | Move to Trash immediately |
-| ⚠️ **Suspicious** | 1 weak indicator only (e.g., Reply-To mismatch alone, single auth failure, score 10-50) | Review before acting |
+| ⚠️ **PHISH** | 1+ strong indicator, or 3+ weak indicators (e.g., SPF fail + DKIM fail + From-name mismatch) | Move to Trash immediately |
+| ⚠️ **Suspicious** | 1-2 weak indicators (e.g., Reply-To mismatch alone, single auth failure, score 10-50) | Review before acting |
 | ✅ **Clean** | No flags, or only legitimate ESP/subdomain arrangements | No action needed |
 
-**Strong indicators:** From-name mismatch, SPF: fail, DKIM: none/fail (with auth-results header present), DMARC: fail, high spam score (>50), Suspicious "Re:" reply-to-nothing (personal domain + shopping subject), Unicode homoglyphs
+**Strong indicators:** From-name mismatch, SPF: fail, DKIM: none/fail (with auth-results header present), DMARC: fail, high spam score (>50), Suspicious "Re:" reply-to-nothing (personal domain + shopping subject), Unicode homoglyphs, brand named in content from an unrelated sender domain, cold contact from a personal mailbox with a document/account lure
 
 **Weak indicators (only flag when combined):** Reply-To on completely different registered domain, URL shorteners, elevated spam score (10-50), enticement language, unrelated Return-Path domain
 
