@@ -1,6 +1,6 @@
 ---
 name: phishing-spam-check
-description: Grade a suspicious email as PHISH, Suspicious, or Clean across 11 signals: SPF/DKIM/DMARC auth results, from-name mismatches, lookalike domains, URL shorteners, homoglyphs, and bait patterns. Use when the user asks to check, vet, or analyze an email for phishing or spam before trashing it.
+description: Grade a suspicious email as PHISH, Suspicious, or Clean across 11 signals: SPF/DKIM/DMARC auth results, from-name mismatches, lookalike domains, URL shorteners, homoglyphs, and bait patterns. Use when the user asks to check, vet, or analyze an email for phishing or spam before trashing it, or to sweep an inbox or folder for phishing.
 ---
 
 # Phishing & Spam Check
@@ -27,8 +27,51 @@ If Himalaya is installed and configured with IMAP access, check an email by ID i
 
 ```bash
 himalaya message read <ID>         # Full headers + body
-himalaya message read <ID> --html  # HTML-only body for link inspection
+himalaya message read --raw <ID>   # Original source, HTML included, for link inspection
 ```
+
+## Batch mode: sweep a whole inbox
+
+When the user asks to check an inbox or folder ("scan my inbox", "check the last 50 emails", "anything phishy this week?") rather than a single message, apply the same checks to each message and return one summary table. This needs mailbox access: Himalaya, or an email connector (Gmail, Outlook) that can list and read messages. Without access, ask the user to paste messages one at a time.
+
+**1. Scope it.** Default to the 25 most recent messages in the Inbox. Honor any folder, count, or date range the user gives. Above about 100 messages, confirm before starting.
+
+**2. List the messages.**
+```bash
+himalaya envelope list --page-size 25            # Inbox, newest first
+himalaya envelope list -m Spam --page-size 50    # another folder
+```
+With a connector, use its search or list call with the same limit.
+
+**3. Triage on headers first.** For each message, fetch the full source and grade from the headers before reading the body:
+```bash
+himalaya message read --raw <ID> | sed '/^\r\?$/q'   # headers only
+```
+- Auth results, From/Return-Path/Reply-To, Subject, and spam score settle most messages.
+- Read the body only when the headers leave it open: Suspicious, a brand or lure in the subject, or a personal-domain sender. This keeps a 50-message sweep fast and cheap.
+
+**4. Never act unprompted.** Batch mode is read-only. Do not move, trash, label, or reply to anything until the user confirms, even for PHISH grades. Fetching raw source (`--raw`) left read/unread state unchanged on Proton Bridge in testing; other servers may differ, so on an unfamiliar setup, compare flags before and after on a small batch.
+
+**5. Report one table, worst first.**
+```
+**Inbox sweep: 25 messages** (2 PHISH, 3 Suspicious, 19 Clean, 1 Unknown)
+
+| Grade | ID | From | Subject | Top flag |
+|---|---|---|---|---|
+| ⚠️ PHISH | 4812 | "AceHardware" <cherry@ulahair.com> | Your reward is waiting | From-name mismatch + DMARC fail |
+| ⚠️ PHISH | 4807 | "Sarah Perez" <rhysr4370@hotmail.com> | User note for your personal space file | Amazon named, personal sender |
+| ⚠️ Suspicious | 4799 | deals@shop-mail.net | Last chance: 100% off | URL shortener + urgency |
+| ⚠️ Unknown | 4790 | (unreadable) | | Could not fetch headers |
+
+Clean: 19 messages (not listed). Say "show clean" for the full list.
+
+**Recommendation:** Trash 4812 and 4807? Review 4799 and 4790.
+```
+- List PHISH, then Suspicious, then Unknown. Collapse Clean into a count unless the user asks.
+- Unknown keeps its rule from single-message mode: an unreadable message is never Clean.
+- The user can ask for the full single-message report on any ID.
+
+**6. Recurring sweeps.** For ongoing protection, schedule the sweep (cron, or the agent's scheduler) over messages received since the last run, and have it report only PHISH and Suspicious.
 
 ## Checks Performed
 
@@ -66,6 +109,12 @@ Any of these = strong phishing indicator:
 
 **Weighting:** A single auth failure alone is suspicious but not definitive; legitimate senders sometimes misconfigure one of these. **Two or more failures** (e.g., SPF=fail + DKIM=none) combined with other flags is a strong phish signal.
 
+**DMARC pass overrides a missing DKIM signature.** `dmarc=pass` means the From domain is authenticated (through aligned SPF or DKIM). With DMARC passing, `dkim=none` is just an unsigned message, not a flag; real example: a legitimate Mailgun notification with `spf=pass dkim=none dmarc=pass`.
+
+**Read only the receiving server's verdict.** Use headers that start with `Authentication-Results:`. Ignore `ARC-Authentication-Results:`; it records an upstream hop's view (Microsoft's internal relay often shows `dkim=none` on mail that passed DKIM at delivery).
+
+**No auth headers at all** is not a failure. Some providers add none to internal mail (Proton to Proton, for one). Treat those checks as skipped, not failed.
+
 ### 3. Suspicious Reply-To / Return-Path Mismatch
 Reply-To pointing to a different domain than the From:
 
@@ -83,6 +132,8 @@ Return-Path: kloqpfnejlg@zLy.onmicrosoft.com
 - SmartHub ESP: `smarthub.coop` ↔ utility's coop domain (legitimate)
 - Bounce subdomains containing the From domain (e.g., `bounce.ealerts.bankofamerica.com` for `bankofamerica.com`): legitimate
 - Card processors as Return-Path (e.g., `fiserv.com` for Target card emails): legitimate
+- Bulk-mail services as Return-Path (Mailchimp `mcsv.net`/`mcdlv.net`/`rsgsv.net`, SendGrid, Amazon SES, Mailgun, Constant Contact `ccsend.com`): legitimate
+- When DMARC passes, a Return-Path on another domain, or a Reply-To on a business domain (an orchestra's newsletter sent via Ticketmaster), is the normal bulk-mail pattern. Still flag a Reply-To that goes to a personal mailbox (gmail, hotmail, …).
 
 ### 4. URL Obfuscation & Redirects
 Check for:
@@ -214,7 +265,7 @@ When asked to check an email, report concisely:
 | ⚠️ **Suspicious** | 1-2 weak indicators (e.g., Reply-To mismatch alone, single auth failure, score 10-50) | Review before acting |
 | ✅ **Clean** | No flags, or only legitimate ESP/subdomain arrangements | No action needed |
 
-**Strong indicators:** From-name mismatch, SPF: fail, DKIM: none/fail (with auth-results header present), DMARC: fail, high spam score (>50), Suspicious "Re:" reply-to-nothing (personal domain + shopping subject), Unicode homoglyphs, brand named in content from an unrelated sender domain, cold contact from a personal mailbox with a document/account lure
+**Strong indicators:** From-name mismatch, SPF: fail, DKIM: none/fail (with auth-results header present and DMARC not passing), DMARC: fail, high spam score (>50), Suspicious "Re:" reply-to-nothing (personal domain + shopping subject), Unicode homoglyphs, brand named in content from an unrelated sender domain, cold contact from a personal mailbox with a document/account lure
 
 **Weak indicators (only flag when combined):** Reply-To on completely different registered domain, URL shorteners, elevated spam score (10-50), enticement language, unrelated Return-Path domain
 
@@ -224,6 +275,6 @@ The skill includes a development test suite at `scripts/test_phishing_detector.p
 
 ## Sharing
 
-This skill works standalone with any agent, not just Hermes. The analysis is manual (you read the email and flag issues via the rules above). For fully automated scanning, combine with a cron job that runs on new Inbox messages.
+This skill works standalone with any agent, not just Hermes. The analysis is manual (you read the email and flag issues via the rules above). To scan many messages at once, see Batch mode above.
 
 Distributed under the MIT license. Contributions welcome via GitHub: `jfblanchard/phishing-spam-check`.

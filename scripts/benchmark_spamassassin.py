@@ -299,7 +299,8 @@ def print_report(results):
 
 
 if __name__ == "__main__":
-    corpus_path = "/tmp/spamassassin"
+    paths = [a for a in sys.argv[1:] if not a.startswith("--")]
+    corpus_path = paths[0] if paths else "/tmp/spamassassin"
     quick = "--quick" in sys.argv
     
     print("=" * 70)

@@ -1,6 +1,6 @@
 # phishing-spam-check
 
-A skill that grades a suspicious email as PHISH, Suspicious, or Clean across 11 signals, from the message headers and body alone. No external APIs required.
+A skill that grades a suspicious email as PHISH, Suspicious, or Clean across 11 signals, from the message headers and body alone, or sweeps a whole inbox and returns one table, worst first. No external APIs required.
 
 ## How it works
 
@@ -24,9 +24,18 @@ The `scripts/test_phishing_detector.py` script contains the detection functions 
 
 | Grade | Meaning |
 |---|---|
-| **PHISH** | 2+ strong indicators: trash immediately |
-| **Suspicious** | 1 weak indicator: review before acting |
+| **PHISH** | 1+ strong indicator, or 3+ weak ones: trash |
+| **Suspicious** | 1-2 weak indicators: review before acting |
 | **Clean** | No flags: leave in inbox |
+| **Unknown** | Message could not be read: never graded Clean |
+
+## Batch mode: sweep an inbox
+
+With mailbox access (Himalaya, or a Gmail/Outlook connector), ask "scan my inbox" or "check the last 50 emails". The agent grades each message from its headers first, reads bodies only when needed, and returns one table with PHISH and Suspicious on top and Clean collapsed to a count. Read-only: nothing is moved or deleted without your confirmation.
+
+## Accuracy
+
+On the SpamAssassin public corpus (2,752 legitimate emails), 1.0% of legitimate mail grades PHISH. On a live Proton inbox, 25 of 25 legitimate messages graded Clean and the one real phish in Spam graded PHISH. Reproduce with `python3 scripts/benchmark_spamassassin.py <corpus_dir>`.
 
 ## Quick start (no setup)
 

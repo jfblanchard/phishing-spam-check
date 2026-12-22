@@ -54,7 +54,9 @@ def check_email_headers(eid, mailbox="Inbox"):
     data["return_path"] = m.group(1).strip() if m else ""
 
     # Auth results
-    m = re.findall(r"Authentication-Results:.*?;(.*?)$", text, re.MULTILINE)
+    # Anchored: ARC-Authentication-Results records an upstream hop's view
+    # (e.g. Microsoft's internal "dkim=none") and must not be read as the verdict.
+    m = re.findall(r"^Authentication-Results:.*?;(.*?)$", text, re.MULTILINE | re.IGNORECASE)
     data["auth"] = [a.strip() for a in m] if m else []
 
     # Spamscore
@@ -81,7 +83,7 @@ def check_email_headers(eid, mailbox="Inbox"):
 
 def extract_name_and_domain(from_str):
     """Parse 'Display Name <email@domain.com>' into (display_name, email, domain)."""
-    m = re.match(r"^(.+?)<(.+?)>$", from_str.strip())
+    m = re.match(r"^(.*?)<(.+?)>$", from_str.strip())  # name may be empty: "<a@b.com>"
     if m:
         display_name = m.group(1).strip()
         email = m.group(2).strip()
@@ -202,6 +204,35 @@ LEGITIMATE_REPLY_PAIRS = [
     ("*", "eire.com"),   # Irish domain (mailing list)
 ]
 
+# Bulk-mail services whose bounce domains appear in Return-Path for their customers
+ESP_BOUNCE_DOMAINS = [
+    "mcsv.net", "mcdlv.net", "rsgsv.net",          # Mailchimp
+    "sendgrid.net", "amazonses.com", "mailgun.org", "mailgun.net",
+    "sparkpostmail.com", "mandrillapp.com", "ccsend.com", "bounces.google.com",
+    "exacttarget.com", "mktomail.com", "hubspotemail.net", "klaviyomail.com",
+]
+
+# ESP relays that rewrite the sender into their own domain (Constant Contact)
+ESP_RELAY_FROM_DOMAINS = ["ccsend.com"]
+
+PERSONAL_DOMAINS = [
+    "gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com", "msn.com",
+    "icloud.com", "me.com", "yahoo.com", "aol.com", "proton.me", "protonmail.com",
+    "gmx.com", "mail.com", "yandex.com", "zoho.com",
+]
+
+
+def is_personal_domain(d):
+    d = (d or "").lower().rstrip(">")
+    return any(d == p or d.endswith("." + p) for p in PERSONAL_DOMAINS)
+
+
+def registered_domain(d):
+    """Last two labels: news.statista.com -> statista.com (naive, fine for .com/.org)."""
+    parts = (d or "").lower().rstrip(">").split(".")
+    return ".".join(parts[-2:]) if len(parts) >= 2 else d
+
+
 # Known legitimate URL shorteners (not used for phishing)
 KNOWN_LEGIT_SHORTENERS = ["t.co", "ow.ly"]  # Twitter, Hootsuite
 
@@ -241,6 +272,9 @@ def analyze_phishing(headers):
     # 2. SPF/DKIM/DMARC failures
     auth_text = "\n".join(headers["auth"])
     auth_fails = 0
+    # DMARC pass means the From domain is authenticated (via aligned SPF or DKIM),
+    # so a missing DKIM signature or an ESP bounce domain is not evidence of spoofing.
+    dmarc_pass = "dmarc=pass" in auth_text
     if "spf=fail" in auth_text:
         flags.append("SPF: fail")
         auth_fails += 1
@@ -248,7 +282,7 @@ def analyze_phishing(headers):
     if "dkim=none" in auth_text or "dkim=fail" in auth_text:
         # Only flag DKIM=none if we have an auth-results line at all
         # (no auth headers = can't check)
-        if any("dkim=" in a for a in headers["auth"]):
+        if any("dkim=" in a for a in headers["auth"]) and not dmarc_pass:
             flags.append("DKIM: none/fail")
             auth_fails += 1
             strong_flags.append(True)
@@ -267,16 +301,18 @@ def analyze_phishing(headers):
             if reply_domain and domain and reply_domain != domain:
                 # Known legitimate Reply-To: yahoogroups.com is a mailing list relay
                 if "yahoogroups" in reply_domain.lower() or "yahoogroups" in domain.lower():
-                    pass  # YahooGroups always uses its own Reply-To for routing; legitimate
+                    pass
+                # Sender authenticated by DMARC and replies go to a business domain:
+                # the normal ESP pattern (Ticketmaster for an orchestra, etc.)
+                elif dmarc_pass and not is_personal_domain(reply_domain):
+                    pass
+                # ESP relays that rewrite the From address (Constant Contact)
+                elif any(domain.lower().endswith(r) for r in ESP_RELAY_FROM_DOMAINS):
+                    pass
                 # Check known legitimate From/Reply-To domain pairs
                 elif not is_legitimate_reply_pair(domain, reply_domain):
-                    # Extract registered domain (last 2 parts) for comparison
-                    # e.g., info.digitalocean.com → digitalocean.com
-                    #        notify.railway.app → railway.app
-                    def registered_domain(d):
-                        parts = d.rsplit(".", 2)
-                        return parts[-2] + "." + parts[-1] if len(parts) >= 2 else d
-
+                    # Compare registered domains (module-level helper):
+                    # info.digitalocean.com → digitalocean.com
                     if registered_domain(reply_domain) != registered_domain(domain):
                         flags.append(
                             f"Reply-To domain differs: {reply_domain} ≠ {domain}"
@@ -329,10 +365,12 @@ def analyze_phishing(headers):
             "cybersource.com", "firstdata.com", "globalpay.com",
             "braintreepayments.com", "paymentech.net", "chasepaymentech.com",
         ]
-        rp_match = re.match(r".+@(.+)$", rp)
-        if rp_match:
-            rp_domain = rp_match.group(1)
-            if domain and rp_domain != domain:
+        rp_match = re.match(r".+@([^>\s]+)>?\s*$", rp)
+        if rp_match and not dmarc_pass:
+            rp_domain = rp_match.group(1).lower()
+            if (domain and rp_domain != domain
+                    and registered_domain(rp_domain) != registered_domain(domain.lower())
+                    and not any(rp_domain.endswith(e) for e in ESP_BOUNCE_DOMAINS)):
                 # Check if rp_domain is a subdomain of the From domain
                 # e.g., bounce.ealerts.bankofamerica.com ← bankofamerica.com ✓
                 if domain not in rp_domain:
